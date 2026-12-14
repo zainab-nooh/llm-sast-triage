@@ -39,7 +39,8 @@ function sv(t, a={}, ...k){ const e=document.createElementNS(SVGNS,t);
   for(const [x,v] of Object.entries(a)){ if(x.startsWith('on')) e.addEventListener(x.slice(2),v); else e.setAttribute(x,v); }
   k.flat().forEach(c=>c!=null&&e.append(c instanceof Node?c:document.createTextNode(String(c)))); return e; }
 const tip = $('#tip');
-function hover(node, text){ node.addEventListener('mousemove',e=>{tip.hidden=false;tip.textContent=text;tip.style.left=Math.min(e.clientX+14,innerWidth-270)+'px';tip.style.top=(e.clientY+14)+'px';}); node.addEventListener('mouseleave',()=>tip.hidden=true); }
+let TIPF=0;
+function hover(node, text){ node.addEventListener('mousemove',e=>{ const x=e.clientX,y=e.clientY; if(TIPF) cancelAnimationFrame(TIPF); TIPF=requestAnimationFrame(()=>{TIPF=0;tip.hidden=false;if(tip.textContent!==text)tip.textContent=text;tip.style.left=Math.min(x+14,innerWidth-270)+'px';tip.style.top=(y+14)+'px';}); },{passive:true}); node.addEventListener('mouseleave',()=>{ if(TIPF){cancelAnimationFrame(TIPF);TIPF=0;} tip.hidden=true; }); }
 function toastMsg(t){ const d=el('div',{class:'toast',role:'status',text:t}); document.body.append(d); setTimeout(()=>d.remove(),2400); }
 const money = c => c ? '$' + (c < 0.01 ? c.toFixed(4) : c.toFixed(c < 1 ? 3 : 2)) : '$0';
 const dur = s => s < 90 ? Math.round(s) + ' s' : Math.round(s/60) + ' min';
@@ -60,7 +61,11 @@ const MODELS = {'claude-haiku-5-5':['Claude Haiku 5.5','var(--k-c1)'], 'claude-s
   'mock':['Demo model','var(--k-hid)'], 'scanner only':['Scanner only','var(--k-hid)']};
 const modelName = m => (MODELS[m] || [m])[0];
 const modelCol = m => (MODELS[m] || [0, 'var(--k-c5)'])[1];
-const GN = {Confirmed:'Confirmed by AI', Review:'Needs review', Hidden:'Auto-ignored'};
+const GN = {Confirmed:'Likely real bug', Review:'Needs review', Hidden:'Hidden (likely safe)'};
+/* what each group means, in one line (shown as tooltips and under the inbox tabs) */
+const GX = {All:'Everything the scanners reported, before the AI sorted it.', Confirmed:'The AI thinks this is a real problem. Check it and fix it.',
+  Review:'The AI was not sure. A person should look at it.', Hidden:'The AI found a reason it is safe and moved it out of the way. You can still open it.',
+  Mine:'Alerts you have already marked yourself.', Open:'Alerts that are not hidden and that you have not marked as a false alarm.'};
 const GC = {Confirmed:'var(--k-conf)', Review:'var(--k-rev)', Hidden:'var(--k-hid)'};
 const SEVC = {critical:'var(--k-crit)', high:'var(--k-high)', medium:'var(--k-med)', low:'var(--k-med)'};
 const SEVW = {critical:3, high:2, medium:1, low:0};
@@ -154,7 +159,7 @@ function renderBar(){
 /* "Open these" exports what the page shows: on the inbox pages that is the open tab, elsewhere the filters */
 function drillSet(){
   if(S.view!=='issues'&&S.view!=='review') return ['These filters',matching()];
-  const {T,TN}=ibTabs(); return [(S.view==='review'?'Needs your review':'Triage inbox')+(S.ib.tab==='Review'&&S.view==='review'?'':' · '+TN[S.ib.tab]),T[S.ib.tab]];
+  const {T,TN}=ibTabs(); return [(S.view==='review'?'Needs review':'Triage inbox')+(S.ib.tab==='Review'&&S.view==='review'?'':' · '+TN[S.ib.tab]),T[S.ib.tab]];
 }
 
 /* ---------------- scan history helpers (for the trend lines) ---------------- */
@@ -171,13 +176,14 @@ function kpis(){
   const all=F({ignoreGrp:true}), op=all.filter(open), rv=all.filter(a=>a.g==='Review'&&!a.mine), hd=all.filter(a=>a.g==='Hidden'), nw=op.filter(a=>a.isNew), mine=all.filter(a=>a.mine);
   const crit=op.filter(a=>a.sev==='critical').length;
   const many=!S.run&&histDays().length>1;
-  const t=(cls,l,v,f,vals,col,go)=>el('button',{class:'kpi '+cls,type:'button',onclick:go},el('span',{class:'arrow','aria-hidden':'true',text:'→'}),el('span',{class:'l',text:l}),el('span',{class:'v',text:v}),el('span',{class:'f',text:f}),many&&vals?spark(vals,col):null);
-  return el('div',{class:'g g-kpi'},
-    t('crit','Open issues',op.length,`${crit} critical · ${op.length-crit} other`,series(r=>r.alerts-r.hidden),'var(--k-conf)',()=>drill('Open issues',op)),
-    t('warn','Needs your review',rv.length,'AI was not sure, nobody decided yet',series(r=>r.alerts-r.hidden-r.confirmed),'var(--k-rev)',()=>drill('Needs your review',rv)),
-    t('hid','Noise removed by AI',(all.length?Math.round(hd.length/all.length*100):0)+'%',`${hd.length} of ${all.length} alerts auto-ignored`,(()=>{ const h=series(r=>r.hidden), n=series(r=>r.alerts); return h.map((x,i)=>n[i]?x/n[i]*100:0); })(),'var(--k-hid)',()=>drill('Auto-ignored by the AI',hd)),
-    t('new','New since last scan',nw.length,A.some(a=>a.new!=null)?'appeared in the latest scan':'needs two scans of a folder',null,null,()=>drill('New since last scan',nw)),
-    t('ok','Your decisions',mine.length,`${mine.filter(a=>a.mine==='real').length} real · ${mine.filter(a=>a.mine==='fp').length} false alarm · ${mine.filter(a=>a.mine==='unsure').length} not sure`,null,null,()=>go('decisions')));
+  const t=(cls,l,v,f,vals,col,go,x)=>{ const b=el('button',{class:'kpi '+cls,type:'button',onclick:go},el('span',{class:'arrow','aria-hidden':'true',text:'→'}),el('span',{class:'l',text:l}),el('span',{class:'v',text:v}),el('span',{class:'f',text:f}),many&&vals?spark(vals,col):null); if(x) hover(b,x); return b; };
+  return el('div',{class:'g g-kpi','data-tour':'kpis'},
+    t('all','All alerts',all.length,`everything the scanners found in ${new Set(all.map(a=>a.p)).size} project${new Set(all.map(a=>a.p)).size===1?'':'s'}`,series(r=>r.alerts),'var(--ink)',()=>drill('All alerts',all),GX.All),
+    t('crit','Open issues',op.length,`${crit} critical · ${op.length-crit} other`,series(r=>r.alerts-r.hidden),'var(--k-conf)',()=>drill('Open issues',op),GX.Open),
+    t('warn','Needs review',rv.length,'the AI was not sure, nobody decided yet',series(r=>r.alerts-r.hidden-r.confirmed),'var(--k-rev)',()=>drill('Needs review',rv),GX.Review),
+    t('hid','Hidden (likely safe)',(all.length?Math.round(hd.length/all.length*100):0)+'%',`${hd.length} of ${all.length} alerts hidden by the AI`,(()=>{ const h=series(r=>r.hidden), n=series(r=>r.alerts); return h.map((x,i)=>n[i]?x/n[i]*100:0); })(),'var(--k-hid)',()=>drill('Hidden (likely safe)',hd),GX.Hidden),
+    t('new','New since last scan',nw.length,A.some(a=>a.new!=null)?'appeared in the latest scan':'needs two scans of a folder',null,null,()=>drill('New since last scan',nw),'Alerts that were not there in the previous scan of the same folder.'),
+    t('ok','Reviewed by you',mine.length,`${mine.filter(a=>a.mine==='real').length} real · ${mine.filter(a=>a.mine==='fp').length} false alarm · ${mine.filter(a=>a.mine==='unsure').length} not sure`,null,null,()=>go('decisions'),GX.Mine));
 }
 function projectsPanel(){
   const rows=F({ignoreGrp:true}); const by={}; rows.forEach(a=>{(by[a.p]=by[a.p]||{Confirmed:0,Review:0,Hidden:0,t:0}); by[a.p][a.g]++; by[a.p].t++;});
@@ -203,13 +209,13 @@ function projectsPanel(){
 const sevHint = s => CW.filter(c=>CWE[c][1]===s).map(c=>CWE[c][0]).join(', ');
 const DIMS={
   result:{label:'AI result',keys:()=>['Confirmed','Review','Hidden'],of:a=>a.g,name:k=>GN[k],col:k=>GC[k],
-    hint:{Confirmed:'AI traced untrusted input to the line',Review:'AI unsure, a person decides',Hidden:'AI showed it is safe, with lines that exist'},
+    hint:{Confirmed:'The AI thinks it is a real problem',Review:'The AI was not sure, a person decides',Hidden:'The AI showed why it is safe'},
     focus:k=>{S.grp.clear();S.grp.add(k);}},
   sev:{label:'Severity',keys:SEVS,of:a=>a.sev,name:k=>k[0].toUpperCase()+k.slice(1),col:k=>SEVC[k],hint:{get critical(){return sevHint('critical');},get high(){return sevHint('high');},get medium(){return sevHint('medium');}},
     focus:k=>{S.sev.clear();S.sev.add(k);}},
   cwe:{label:'Weakness type',keys:()=>CW,of:a=>a.cwe,name:k=>CWE[k][0],col:k=>'var(--k-c'+(CW.indexOf(k)%6+1)+')',hint:{},
     focus:k=>{S.cwe.clear();S.cwe.add(k);}},
-  mine:{label:'Your decisions',keys:()=>['real','fp','unsure','none'],of:a=>a.mine||'none',name:k=>({real:'You said real',fp:'You said false alarm',unsure:'You are not sure',none:'No decision yet'})[k],
+  mine:{label:'Reviewed by you',keys:()=>['real','fp','unsure','none'],of:a=>a.mine||'none',name:k=>({real:'You said real',fp:'You said false alarm',unsure:'You are not sure',none:'No decision yet'})[k],
     col:k=>({real:'var(--k-conf)',fp:'var(--ok)',unsure:'var(--k-rev)',none:'var(--k-hid)'})[k],hint:{none:'Still waiting for a person'},focus:null}
 };
 S.dBy='result'; S.dSel=null; S.dOff=new Set(); let dPrev=null;
@@ -288,7 +294,7 @@ function heatPanel(){
   sevs.forEach(s=>{ g.append(el('span',{class:'sev '+s,style:'align-self:center',text:s}));
     gs.forEach(x=>{ const n=m[s+'|'+x]||0; const t=n/mx;
       const c=el('button',{type:'button',class:'hcell',style:`cursor:${n?'pointer':'default'};color:${t>.55?'var(--surface)':'var(--ink)'};background:color-mix(in srgb,${x==='Hidden'?'var(--k-hid)':SEVC[s]} ${Math.round(8+t*80)}%,var(--surface))`,disabled:!n,onclick:()=>drill(`${s} · ${GN[x]}`,rows.filter(a=>a.sev===s&&a.g===x))},n);
-      hover(c,`${n} ${s} alerts ${x==='Hidden'?'auto-ignored':x==='Review'?'need review':'confirmed'}`); g.append(c); }); });
+      hover(c,`${n} ${s} alerts ${x==='Hidden'?'hidden':x==='Review'?'need review':'confirmed'}`); g.append(c); }); });
   return el('div',{class:'panel'},el('div',{class:'ph'},el('h2',{text:'Severity × AI result'}),el('span',{class:'sub',text:'darker = more alerts'})),el('div',{class:'pb'},g));
 }
 function confPanel(){
@@ -299,12 +305,12 @@ function confPanel(){
   if(S.bin!==null) svg.classList.add('dim');
   [0,.5,1].forEach(t=>{const y=160-t*130; svg.append(sv('line',{x1:L,x2:W,y1:y,y2:y,stroke:'var(--line)'}),sv('text',{x:L-8,y:y+4,'font-size':11,'text-anchor':'end',fill:'var(--faint)'},Math.round(mx*t)));});
   bins.forEach((b,i)=>{ let y=160; const x=L+i*bw+3, w=bw-6;
-    [['hid','var(--k-hid)','auto-ignored'],['fp','var(--k-rev)','said "false positive" but kept (low confidence or lines not found)'],['other','var(--k-conf)','said real or unsure']].forEach(([k,col,lab])=>{ if(!b[k]) return; const h=b[k]/mx*130; y-=h;
+    [['hid','var(--k-hid)','hidden'],['fp','var(--k-rev)','said "false positive" but kept (low confidence or lines not found)'],['other','var(--k-conf)','said real or unsure']].forEach(([k,col,lab])=>{ if(!b[k]) return; const h=b[k]/mx*130; y-=h;
       const r=sv('rect',{x,y,width:w,height:h,fill:col,class:'mark'+(S.bin===i?' sel':'')}); hover(r,`confidence ${(i/10).toFixed(1)}–${((i+1)/10).toFixed(1)}: ${b[k]} ${lab}`); r.addEventListener('click',()=>{S.bin=S.bin===i?null:i;render();}); svg.append(r); });
     svg.append(sv('text',{x:x+w/2,y:176,'font-size':11,'text-anchor':'middle',fill:'var(--faint)'},(i/10).toFixed(1))); });
   const thr=STATUS.threshold, tx=L+thr*10*bw; svg.append(sv('line',{x1:tx,x2:tx,y1:22,y2:164,stroke:'var(--accent)','stroke-width':2,'stroke-dasharray':'4 3'}),
     sv('text',{x:tx+6,y:20,'font-size':11.5,fill:'var(--accent)','font-weight':700},'hide threshold '+thr),sv('text',{x:W/2+L/2,y:198,'font-size':11.5,'text-anchor':'middle',fill:'var(--muted)'},'AI confidence'));
-  const leg=el('div',{class:'leg'},...[['var(--k-hid)','Auto-ignored'],['var(--k-rev)','“False positive” but kept'],['var(--k-conf)','Real or unsure']].map(([c,t])=>el('span',{class:'chk',style:'cursor:default'},el('span',{class:'sw',style:'background:'+c}),t)));
+  const leg=el('div',{class:'leg'},...[['var(--k-hid)','Hidden'],['var(--k-rev)','“False positive” but kept'],['var(--k-conf)','Real or unsure']].map(([c,t])=>el('span',{class:'chk',style:'cursor:default'},el('span',{class:'sw',style:'background:'+c}),t)));
   return el('div',{class:'panel'},el('div',{class:'ph'},el('h2',{text:'How sure was the AI?'}),el('span',{class:'sub',text:`alerts by confidence, with the ${thr} gate`})),el('div',{class:'pb',style:'display:grid;gap:10px'},leg,svg));
 }
 function trendPanel(){
@@ -373,7 +379,7 @@ function journeyPanel(){
   const pos=(keys,cnt)=>{ const u=keys.filter(k=>cnt[k]); const dh=k=>Math.max(cnt[k]*scale,18); let y=T0+(H-(u.reduce((s,k)=>s+dh(k),0)+gap*(u.length-1)))/2; const o={}; keys.forEach(k=>{o[k]={y,h:cnt[k]?dh(k):0,in:(dh(k)-cnt[k]*scale)/2}; if(cnt[k]) y+=dh(k)+gap;}); return o; };
   const p0={y:T0+(H-tot*scale)/2,h:tot*scale}, p1=pos(G,c1), p2=pos(M,c2);
   const band=(x0,y0,x1,y1,h)=>{const m=(x0+x1)/2;return `M${x0},${y0}C${m},${y0} ${m},${y1} ${x1},${y1}L${x1},${y1+h}C${m},${y1+h} ${m},${y0+h} ${x0},${y0+h}Z`;};
-  const svg=sv('svg',{viewBox:`0 0 ${W} ${H+T0+6}`,role:'img','aria-label':`Alert journey: ${tot} alerts, ${c1.Confirmed} confirmed, ${c1.Review} need review, ${c1.Hidden} auto-ignored; you decided ${tot-c2.none}`});
+  const svg=sv('svg',{viewBox:`0 0 ${W} ${H+T0+6}`,role:'img','aria-label':`Alert journey: ${tot} alerts, ${c1.Confirmed} confirmed, ${c1.Review} need review, ${c1.Hidden} hidden; you decided ${tot-c2.none}`});
   const click=(n,f)=>{ n.addEventListener('click',f); return n; };
   svg.append(sv('text',{class:'ch',x:X[0]+nw,y:14,'text-anchor':'end'},'SCANNER FOUND'),sv('text',{class:'ch',x:X[1],y:14},'AI DECIDED'),sv('text',{class:'ch',x:X[2],y:14},'YOU DECIDED'));
   let y0=p0.y; G.forEach(g=>{ const h=c1[g]*scale; if(!h) return; svg.append(click(sv('path',{class:'band',d:band(X[0]+nw,y0,X[1],p1[g].y+p1[g].in,h),fill:GC[g]},sv('title',{},`${GN[g]}: ${c1[g]}`)),()=>drill(GN[g],rows.filter(a=>a.g===g)))); y0+=h; });
@@ -395,7 +401,14 @@ function emptyState(v){
     el('p',{text:'Pick a folder of Python code or a public GitHub link. Semgrep and Bandit look for six kinds of security weakness, then the AI checks each alert and hides only the ones it is confident are false alarms. Everything else is kept for you.'}),
     el('button',{class:'go',style:'margin-left:0',type:'button',onclick:()=>openScan('')},'Start your first scan'))));
 }
-function viewDash(){ const v=$('#view'); v.replaceChildren(kpis(),journeyPanel(),el('div',{class:'g g-21'},projectsPanel(),donutPanel()),el('div',{class:'g g-11'},cwePanel(),heatPanel()),el('div',{class:'g g-11'},confPanel(),trendPanel()),el('div',{class:'g g-11'},activityPanel(),fixPanel())); }
+/* the dashboard shows the essentials; every other chart is one click away under "More charts" (remembered) */
+let MORE=false; try{ MORE=localStorage.getItem('moreCharts')==='1'; }catch(e){}
+function viewDash(){ const v=$('#view');
+  const j=journeyPanel(); j.dataset.tour='journey'; const pp=projectsPanel(); pp.dataset.tour='projects'; const fx=fixPanel(); fx.dataset.tour='fix';
+  const more=el('details',{class:'morecharts','data-tour':'more',open:MORE,ontoggle:e=>{ MORE=e.target.open; try{localStorage.setItem('moreCharts',MORE?'1':'0');}catch(_){} }},
+    el('summary',{},el('span',{text:'More charts'}),el('span',{class:'sub',text:'AI triage outcome, weakness types, severity, AI confidence, trend across scans, new vs resolved'})),
+    el('div',{class:'morebody'},donutPanel(),el('div',{class:'g g-11'},cwePanel(),heatPanel()),el('div',{class:'g g-11'},confPanel(),trendPanel()),activityPanel()));
+  v.replaceChildren(kpis(),j,el('div',{class:'g g-11'},fx,pp),more); }
 
 /* ---------------- OWASP view ---------------- */
 function viewOwasp(){
@@ -411,16 +424,16 @@ function viewOwasp(){
     const op=Object.values(d.cwe).reduce((s,x)=>s+x.open,0), nt=Object.keys(d.cwe).length;
     tb.append(el('tr',{class:'grp',style:st},el('td',{colspan:7},el('span',{class:'code',text:c==='—'?'':c+':2025'}),n,el('span',{class:'sub',text:`${nt} type${nt>1?'s':''} · ${d.t} alerts · ${op} open`}))));
     Object.entries(d.cwe).sort((a,b)=>b[1].t-a[1].t).forEach(([cw,x])=>{
-      const bar=el('div',{class:'sbar',title:`${x.Confirmed} confirmed · ${x.Review} need review · ${x.Hidden} auto-ignored`},...['Confirmed','Review','Hidden'].map(g=>el('span',{style:`width:${x[g]/x.t*100}%;background:${GC[g]}`})));
+      const bar=el('div',{class:'sbar',title:`${x.Confirmed} likely real · ${x.Review} need review · ${x.Hidden} hidden`},...['Confirmed','Review','Hidden'].map(g=>el('span',{style:`width:${x[g]/x.t*100}%;background:${GC[g]}`})));
       tb.append(el('tr',{class:'row',style:st,tabindex:0,onclick:()=>drill(`${cw} ${CWE[cw][0]}`,rows.filter(a=>a.cwe===cw)),onkeydown:e=>{if(e.key==='Enter')e.currentTarget.click();}},
         el('td',{class:'w'},el('span',{class:'tag',text:cw}),' ',el('span',{class:'cwe-n',text:CWE[cw][0]})),el('td',{'data-l':'Severity'},el('span',{class:'sev '+CWE[cw][1],text:CWE[cw][1]})),
         el('td',{'data-l':'Policy rule'},el('span',{class:'tag',text:RULE[cw]||'none'})),el('td',{class:'w','data-l':'AI result'},bar),
-        el('td',{'data-l':'Alerts'},el('span',{class:'num',text:x.t})),el('td',{'data-l':'Open'},el('span',{class:'num',style:'color:var(--crit)',text:x.open})),el('td',{'data-l':'Auto-ignored'},el('span',{class:'num',style:'color:var(--muted)',text:x.Hidden}))));
+        el('td',{'data-l':'Alerts'},el('span',{class:'num',text:x.t})),el('td',{'data-l':'Open'},el('span',{class:'num',style:'color:var(--crit)',text:x.open})),el('td',{'data-l':'Hidden'},el('span',{class:'num',style:'color:var(--muted)',text:x.Hidden}))));
     }); });
   const leg=el('div',{class:'leg'},...['Confirmed','Review','Hidden'].map(g=>el('span',{class:'chk',style:'cursor:default'},el('span',{class:'sw',style:'background:'+GC[g]}),GN[g])));
   v.append(el('div',{class:'panel'},el('div',{class:'ph'},el('h2',{text:'OWASP Top 10:2025 coverage'}),el('span',{class:'sub',text:'click a category to focus the table'})),el('div',{class:'pb'},tiles)),
     el('div',{class:'panel'},el('div',{class:'ph'},el('h2',{text:'Issues by category and weakness type'}),el('span',{class:'sub',text:'from policy/policy.yaml'}),el('span',{class:'sp'}),leg),
-      tb.children.length?el('div',{style:'overflow-x:auto'},el('table',{class:'otab'},el('thead',{},el('tr',{},...['Weakness (CWE)','Severity','Policy rule','AI result','Alerts','Open','Auto-ignored'].map(h=>el('th',{text:h})))),tb)):el('div',{class:'empty',text:'Nothing matches these filters.'})));
+      tb.children.length?el('div',{style:'overflow-x:auto'},el('table',{class:'otab'},el('thead',{},el('tr',{},...['Weakness (CWE)','Severity','Policy rule','AI result','Alerts','Open','Hidden'].map(h=>el('th',{text:h})))),tb)):el('div',{class:'empty',text:'Nothing matches these filters.'})));
 }
 
 /* ---------------- a list of alerts in a side panel (every chart click lands here) ---------------- */
@@ -503,7 +516,7 @@ async function saveNote(a, text){
 function decideBar(a, onDone){
   const note=(a._draft!=null?a._draft:(a.review&&a.review.note))||'';
   const hist=a.history.map((h,i)=>({...h,t:i&&h.label===a.history[i-1].label?'Note edited':MINE_N[h.label]||h.label})).slice(-5);
-  return el('div',{class:'dbar'},el('span',{class:'fl',text:'Your decision'}),
+  return el('div',{class:'dbar','data-tour':'decide'},el('span',{class:'fl',text:'Your decision'}),
     el('div',{class:'opts'},...[['real','Real vulnerability','R'],['fp','False alarm','F'],['unsure','Not sure','U']].map(([k,l,key])=>
       el('button',{type:'button',class:'opt '+k+(a.mine===k?' on':''),'aria-pressed':a.mine===k,onclick:()=>decide(a,k,onDone)},l,el('kbd',{text:key})))),
     el('span',{class:'hint',text:a.mine?'Tap your choice again to clear it.':'Saved as soon as you tap. Kept apart from the AI verdict.'}),
@@ -511,6 +524,58 @@ function decideBar(a, onDone){
     a.review&&a.review.note?el('span',{class:'hint',text:`Note saved ${stamp(a.review.updated)}`}):null,
     hist.length?el('span',{class:'hint',text:'History: '+hist.map(h=>`${h.t} (${stamp(h.at)})`).join(' → ')}):null);
 }
+
+/* plain-language text around the AI answer. Fixed text per weakness type, so it never changes what the AI judged. */
+const PLAIN={
+ 'CWE-89':{p:'Text that a user types could end up inside a database command and change what the command does, for example reading or deleting other people’s data.',
+   fix:'Use query placeholders (such as ? or %s) and pass the values separately, instead of building the SQL text yourself.',
+   s:{Confirmed:'User input reaches a database command without protection.',Review:'The AI could not tell from the code it saw whether user input can reach this database command.',Hidden:'The values in this database command do not come from users, or they are passed safely.'}},
+ 'CWE-78':{p:'Text from a user could end up in a command that the server runs on its own system, which would let an attacker run their own commands.',
+   fix:'Pass the command as a list without shell=True, and never put user text into it directly.',
+   s:{Confirmed:'User input can reach a command that the server runs.',Review:'The AI could not tell whether user input can reach this command.',Hidden:'The command uses fixed values that a user cannot change.'}},
+ 'CWE-95':{p:'Text from a user could be run by the app as Python code, which would let an attacker run any code they want.',
+   fix:'Do not use eval or exec on user text. Convert the value instead, for example with int() or json.loads().',
+   s:{Confirmed:'User input can be run as Python code.',Review:'The AI could not tell whether the text being run can come from a user.',Hidden:'The text being run does not come from a user.'}},
+ 'CWE-502':{p:'The app turns saved or received data back into Python objects. If an attacker controls that data, loading it can run their code.',
+   fix:'Do not load pickle or unsafe YAML from users. Use JSON, or yaml.safe_load for YAML.',
+   s:{Confirmed:'Data that an attacker could control is loaded back into Python objects.',Review:'The AI could not tell where the loaded data comes from.',Hidden:'The loaded data comes from a trusted place, not from users.'}},
+ 'CWE-611':{p:'The app reads XML in a way that can follow links inside the file, so a crafted file could read files from the server or slow it down.',
+   fix:'Use the defusedxml package to read XML that comes from users.',
+   s:{Confirmed:'XML from a user is read with a parser that follows links inside the file.',Review:'The AI could not tell from the shown code whether user XML is read unsafely.',Hidden:'The XML is read safely, or it does not come from users.'}},
+ 'CWE-614':{p:'A cookie is sent without the Secure setting, so it can travel over plain HTTP, where others on the same network could read it.',
+   fix:'Set secure=True (and httponly=True) when you set the cookie.',
+   s:{Confirmed:'A cookie is set without the Secure setting.',Review:'The AI could not tell whether this cookie is protected somewhere else.',Hidden:'This cookie is protected, or it holds nothing sensitive.'}}};
+const plainOf=a=>PLAIN[a.cwe]||{p:'',fix:'',s:{}};
+function plainShort(a){ if(!a.verdict) return 'The AI did not check this alert, so it is kept for you.'; return plainOf(a).s[a.g]||verdictText(a); }
+function plainTodo(a){
+  if(a.g==='Confirmed') return 'Fix this line. '+(plainOf(a).fix||'');
+  if(a.g==='Review') return `Open ${a.file.split('/').pop()} at line ${a.line} and check where the value comes from. Then mark it below as Real vulnerability or False alarm.`;
+  return 'No action needed. If you disagree, read the evidence and mark it below.'; }
+const sure=c=>c==null?'':c>=.9?'Very sure':c>=.75?'Fairly sure':c>=.6?'Somewhat sure':'Not sure';
+/* words that beginners may not know: dotted underline, meaning on hover or tap (built as text nodes, never HTML) */
+const GLOSS=[
+ [/\bf-strings?\b/gi,'A Python way to build text by putting values inside it, like f"Hello {name}".'],
+ [/\bparameteri[sz]ed( quer(?:y|ies))?|\bplaceholders?\b|\bbound parameters?\b/gi,'The values are sent to the database separately from the command, so they can never change the command.'],
+ [/\bsanitiz\w*|\bsanitis\w*/gi,'Cleaning or checking input before it is used, so harmful text is removed or rejected.'],
+ [/\bslice\b/gi,'The lines of code around the alert that the tool sent to the AI. The AI does not see the whole project.'],
+ [/\bshell=True\b/g,'Runs the command through the system shell, which also treats characters like ; and | as commands.'],
+ [/\bsubprocess(?:\.\w+)?/g,'The Python module that starts other programs.'],
+ [/\bpickle\b/gi,'A Python format for saving objects. Loading a pickle file can run code hidden inside it.'],
+ [/\bdeseriali[sz]\w*/gi,'Turning saved or received data back into objects in memory.'],
+ [/\bexternal (?:general )?entit\w*/gi,'A link inside an XML file that tells the reader to fetch another file or web address.'],
+ [/\bdefusedxml\b/gi,'A Python package that reads XML safely by turning off dangerous features.'],
+ [/\bsink\b/gi,'The place where data is finally used in a risky way, for example the line that runs a database command.'],
+ [/\bHttpOnly\b/gi,'A cookie setting that stops page scripts from reading the cookie.'],
+ [/\beval\(\)|\beval\b/g,'A Python function that runs text as code.'],
+ [/\brequest\.(?:form|args|GET|POST|json|data|cookies|values)\b/g,'Data that comes straight from the visitor’s web request, so it cannot be trusted.']];
+function gloss(text){
+  const s=String(text||''); const hits=[];
+  GLOSS.forEach(([re,d])=>{ re.lastIndex=0; let m; while((m=re.exec(s))){ hits.push([m.index,m.index+m[0].length,d]); if(!m[0].length) re.lastIndex++; } });
+  hits.sort((x,y)=>x[0]-y[0]||y[1]-x[1]); const out=[]; let at=0;
+  hits.forEach(([a,b,d])=>{ if(a<at) return; if(a>at) out.push(s.slice(at,a)); const t=el('span',{class:'term',tabindex:0,text:s.slice(a,b)}); hover(t,d);
+    t.addEventListener('focus',()=>{ const r=t.getBoundingClientRect(); tip.hidden=false; tip.textContent=d; tip.style.left=Math.min(r.left,innerWidth-300)+'px'; tip.style.top=(r.bottom+8)+'px'; });
+    t.addEventListener('blur',()=>{tip.hidden=true;}); out.push(t); at=b; });
+  out.push(s.slice(at)); return out; }
 function analysis(a, onDone){
   const thr=STATUS.threshold;
   const find=n=>{ const x=document.getElementById(`ln-${a._uid}-${n}`); if(!x) return; x.scrollIntoView({block:'nearest'}); x.classList.remove('pulse'); void x.offsetWidth; x.classList.add('pulse'); };
@@ -519,17 +584,22 @@ function analysis(a, onDone){
   return el('div',{class:'ana'},
     el('div',{class:'ana-h'},el('span',{class:'fl',text:'AI analysis'}),el('span',{class:'sp'}),el('span',{class:'tag',text:a.policy||RULE[a.cwe]||'no rule'}),el('span',{class:'tag',text:a.cwe}),el('span',{class:'sev '+a.sev,text:a.sev})),
     el('h3',{text:a.title}),
-    el('dl',{class:'ana-dl'},
+    el('div',{class:'inshort '+a.g,'data-tour':'short'},el('span',{class:'fl',text:'In short'}),el('p',{text:plainShort(a)})),
+    el('dl',{class:'ana-dl','data-tour':'facts'},
       el('dt',{text:'Verdict'}),el('dd',{},el('span',{class:'pill '+a.g,text:GN[a.g]}),el('span',{class:'vtxt',text:verdictText(a)})),
-      el('dt',{text:'Confidence'}),el('dd',{},a.conf==null?el('span',{class:'hint',text:'not judged'}):[el('div',{class:'cm2'},el('div',{class:'cmeter'},el('span',{style:`width:${a.conf*100}%`}),el('i',{style:`left:${thr*100}%`,title:'hide threshold '+thr})),el('b',{text:a.conf.toFixed(2)})),el('span',{class:'hint',text:a.conf>=thr?`At or above the ${thr} line`:`Below the ${thr} line, so a person decides`})]),
+      el('dt',{text:'Confidence'}),el('dd',{},a.conf==null?el('span',{class:'hint',text:'not judged'}):[el('div',{class:'cm2'},el('div',{class:'cmeter'},el('span',{style:`width:${a.conf*100}%`}),el('i',{style:`left:${thr*100}%`,title:'hide threshold '+thr})),el('b',{text:a.conf.toFixed(2)})),el('span',{class:'hint',text:sure(a.conf)+' · '+(a.conf>=thr?`at or above the ${thr} line`:`below the ${thr} line, so a person decides`)})]),
       a.verdict?el('dt',{text:'Checks'}):null,
       a.verdict?el('dd',{class:'checks'},...[['Attacker can reach it',yn(a.feasible,'yes, plausibly','no'),a.feasible],['Input checked or cleaned',yn(a.sanitized,'yes','no'),a.sanitized===false],['Cited lines exist',a.verified?'yes, checked':'no',!a.verified]].map(([l,v,bad])=>el('span',{class:'ck'+(bad?' bad':'')},l+': ',el('b',{text:v})))):null,
       (a.evidence||[]).length?el('dt',{text:'Evidence'}):null,
       (a.evidence||[]).length?el('dd',{},...a.evidence.map(([loc,why])=>{ const n=+(loc.split(':').pop().match(/\d+/)||[0])[0]; const t=codeAt(n);
-        return el('button',{type:'button',class:'ev',onclick:()=>find(n),onmouseenter:()=>find(n)},el('b',{text:`line ${loc.split(':').pop().replace(/^(\d+)-\1$/,'$1')}${n>=a.line&&n<=(a.end||a.line)?' · flagged':''}`}),t?el('code',{text:t.trim()}):null,why?el('span',{class:'hint',text:why}):null); })):null,
-      el('dt',{text:'Why'}),el('dd',{text:a.reason||'This alert was not checked by the AI.'}),
-      el('dt',{text:a.g==='Hidden'?'Hidden because':'Kept because'}),el('dd',{text:a.decision||''}),
-      el('dt',{text:'Fix'}),el('dd',{text:a.fix||((STATUS.cwes[a.cwe]||{}).title)||'No fix suggested.'})),
+        return el('button',{type:'button',class:'ev',onclick:()=>find(n),onmouseenter:()=>find(n)},el('b',{text:`line ${loc.split(':').pop().replace(/^(\d+)-\1$/,'$1')}${n>=a.line&&n<=(a.end||a.line)?' · flagged':''}`}),t?el('code',{text:t.trim()}):null,why?el('span',{class:'hint'},...gloss(why)):null); })):null,
+      plainOf(a).p?el('dt',{text:'What it is'}):null,plainOf(a).p?el('dd',{text:plainOf(a).p}):null,
+      el('dt',{text:'What to do'}),el('dd',{class:'todo',text:plainTodo(a)})),
+    el('details',{class:'fullwhy','data-tour':'why'},el('summary',{text:'Show the AI\u2019s full reasoning'}),
+      el('dl',{class:'ana-dl'},
+        el('dt',{text:'Why'}),el('dd',{},el('span',{},...gloss(a.reason||'This alert was not checked by the AI.'))),
+        el('dt',{text:a.g==='Hidden'?'Hidden because':'Kept because'}),el('dd',{text:a.decision||''}),
+        el('dt',{text:'AI fix'}),el('dd',{},el('span',{},...gloss(a.fix||'The model did not suggest a fix for this alert.'))))),
     decideBar(a,onDone));
 }
 function scannerFacts(a){
@@ -570,38 +640,99 @@ addEventListener('keydown',e=>{ if(!CUR||e.target.closest('textarea,input,select
   else if(k==='escape'&&S.view==='issue') closeFull(); });
 
 /* ---------------- triage inbox: list | code | analysis, like an email app ---------------- */
-S.ib={tab:'Review',id:null}; let INBOX=null;
-const TN={Review:'Needs you',Confirmed:'Confirmed',Hidden:'Auto-ignored',Mine:'Decided'};
+S.ib={tab:'Review',id:null,open:null,n:60,drawer:false,listY:0}; let INBOX=null;
+const TN={All:'All alerts',Review:'Needs review',Confirmed:'Likely real bug',Hidden:'Hidden (likely safe)',Mine:'Reviewed by you'};
 function ibTabs(){ const rows=F({ignoreGrp:true});
-  return {rows,TN,T:{Review:rows.filter(a=>a.g==='Review'&&!a.mine),Confirmed:rows.filter(a=>a.g==='Confirmed'&&!a.mine),Hidden:rows.filter(a=>a.g==='Hidden'&&!a.mine),Mine:rows.filter(a=>a.mine)}}; }
-function viewInbox(){
-  const {rows,T}=ibTabs();
-  const list=T[S.ib.tab].slice().sort((x,y)=>SEVW[y.sev]-SEVW[x.sev]||(x.conf??1)-(y.conf??1)||x.file.localeCompare(y.file)||x.line-y.line);
-  let i=list.findIndex(x=>x.id===S.ib.id); if(i<0) i=0; const a=list[i]; S.ib.id=a?a.id:null;
-  INBOX={list,a,next:list[i+1]||list[i-1]||null};
-  const done=nv=>{ if(nv&&S.ib.tab!=='Mine'&&INBOX.next) S.ib.id=INBOX.next.id; render(); };
-  const tabs=el('div',{class:'ib-tabs',role:'tablist'},...Object.keys(T).map(k=>el('button',{type:'button',role:'tab','aria-selected':S.ib.tab===k,class:S.ib.tab===k?'on':'',onclick:()=>{S.ib.tab=k;S.ib.id=null;render();}},TN[k],el('span',{text:T[k].length}))));
-  const rowsEl=el('div',{class:'ib-rows'},...(list.length?list.slice(0,300).map(x=>el('button',{type:'button',class:'ib-row'+(x===a?' on':''),onclick:()=>{ if(innerWidth<760){ openIssue(x,list,true); return; } S.ib.id=x.id; render(); }},
-      el('i',{class:'sdot',style:'background:'+SEVC[x.sev],title:x.sev}),
-      el('span',{class:'t'},el('b',{text:x.title}),el('small',{text:`${x.p} · ${x.file.split('/').pop()}:${x.line}`})),
-      el('span',{class:'c'},x.mine?el('span',{class:'mtag '+x.mine,text:MINE_N[x.mine]}):el('span',{text:x.conf==null?'–':x.conf.toFixed(2)}),x.isNew?el('em',{text:'new'}):null))):[el('div',{class:'empty',text:'Nothing left in this list.'})]));
-  const run=S.run||oneRun(rows);
-  const stats=el('div',{class:'ibstats'},...[['Needs you',T.Review.length],['Confirmed, to fix',T.Confirmed.length],['You decided',A.filter(x=>x.mine).length],['Auto-ignored by AI',T.Hidden.length]].map(([l,n])=>el('div',{},el('span',{text:l}),el('b',{text:n}))),
-    el('div',{class:'keys'},el('kbd',{text:'J'}),el('kbd',{text:'K'}),' move · ',el('kbd',{text:'R'}),el('kbd',{text:'F'}),el('kbd',{text:'U'}),' decide',
-      run?el('button',{class:'tbtn',type:'button',style:'margin-left:10px',onclick:()=>download(`/api/runs/${run}/export.csv`)},'CSV'):null,
-      run?el('button',{class:'tbtn',type:'button',onclick:()=>download(`/api/runs/${run}/export.sarif`)},'SARIF'):null));
-  if(a) CUR={a,list,full:false};
-  $('#view').replaceChildren(stats,el('div',{class:'ib'},el('div',{class:'ib-l'},tabs,rowsEl),
-      el('div',{class:'ib-m'},a?codeDoc(a):el('div',{class:'empty',text:'Pick an alert on the left.'})),
-      el('div',{class:'ib-r'},a?[el('div',{class:'ana-top'},el('button',{class:'tbtn',type:'button',title:'Show this alert on its own page with the full code',onclick:()=>openIssue(a,list,true)},'Open full page')),analysis(a,done)]:null)));
+  return {rows,TN,T:{All:rows,Review:rows.filter(a=>a.g==='Review'&&!a.mine),Confirmed:rows.filter(a=>a.g==='Confirmed'&&!a.mine),Hidden:rows.filter(a=>a.g==='Hidden'&&!a.mine),Mine:rows.filter(a=>a.mine)}}; }
+function ibSorted(T){ const q=(S.ib.q||'').trim().toLowerCase();
+  let L=T[S.ib.tab].filter(x=>!q||(x.title+' '+x.file+' '+x.p+' '+(x.cwe||'')).toLowerCase().includes(q));
+  const sev=(x,y)=>SEVW[y.sev]-SEVW[x.sev]||(x.conf??1)-(y.conf??1);
+  if(S.ib.grp){ const top={}; L.forEach(x=>{ const k=x.p+'/'+x.file; top[k]=Math.max(top[k]??-1,SEVW[x.sev]); });
+    return L.sort((x,y)=>{ const a=x.p+'/'+x.file,b=y.p+'/'+y.file; return a===b?(x.line-y.line):(top[b]-top[a]||a.localeCompare(b)); }); }
+  return L.sort((x,y)=>sev(x,y)||x.file.localeCompare(y.file)||x.line-y.line); }
+function ibRowsEl(list,cls,pick,on){ const out=[]; let last=null;
+  list.forEach(x=>{ if(S.ib.grp){ const k=x.p+'/'+x.file; if(k!==last){ last=k; const n=list.filter(y=>y.p+'/'+y.file===k).length; out.push(el('div',{class:'ibg-h'},el('b',{text:x.file}),el('span',{text:`${x.p} · ${n} alert${n>1?'s':''}`}))); } }
+    out.push(ibRow(x,cls+(x===on?' on':''),()=>pick(x))); }); return out; }
+function ibSetTab(k){ S.ib.tab=k; S.ib.q=''; S.ib.open=null; S.ib.n=60; S.ib.listY=0; render(); scrollTo(0,0); }
+function ibOpen(id){ S.ib.listY=scrollY; S.ib.open=id; S.ib.drawer=false; render(); scrollTo(0,0); }
+function ibBack(){ S.ib.open=null; S.ib.drawer=false; render(); requestAnimationFrame(()=>scrollTo(0,S.ib.listY||0)); }
+function ibRow(x, cls, onclick){
+  return el('button',{type:'button',class:cls,'data-id':x.id,onclick},
+    el('i',{class:'sdot',style:'background:'+SEVC[x.sev],title:x.sev}),
+    el('span',{class:'t'},el('b',{text:x.title}),el('small',{text:`${x.p} · ${x.file.split('/').pop()}:${x.line}`})),
+    el('span',{class:'c'},x.mine?el('span',{class:'mtag '+x.mine,text:MINE_N[x.mine]}):el('span',{class:'pill '+x.g,text:GN[x.g]}),
+      el('small',{text:x.conf==null?'no AI result':'AI sure '+x.conf.toFixed(2)}),x.isNew?el('em',{text:'new'}):null));
 }
-addEventListener('keydown',e=>{ if((S.view!=='issues'&&S.view!=='review')||!INBOX||!INBOX.a||e.target.closest('textarea,input,select')||e.metaKey||e.ctrlKey||e.altKey||$('#layer').children.length) return;
-  const {list,a}=INBOX, i=list.indexOf(a), k=e.key.toLowerCase();
-  if(k==='j'&&i<list.length-1){S.ib.id=list[i+1].id;render();} else if(k==='k'&&i>0){S.ib.id=list[i-1].id;render();}
-  else if({r:'real',f:'fp',u:'unsure'}[k]) decide(a,{r:'real',f:'fp',u:'unsure'}[k],nv=>{ if(nv&&S.ib.tab!=='Mine'&&INBOX.next) S.ib.id=INBOX.next.id; render(); }); });
+function ibHead(rows,T){
+  const run=S.run||oneRun(rows);
+  const stats=el('div',{class:'ibstats','data-tour':'stats'},...['Review','Confirmed','Hidden','Mine','All'].map(k=>{ const d=el('button',{type:'button',class:'ibs'+(S.ib.tab===k?' on':''),onclick:()=>ibSetTab(k)},el('span',{text:TN[k]}),el('b',{text:T[k].length})); hover(d,GX[k]); return d; }),
+    el('div',{class:'keys'},run?el('button',{class:'tbtn',type:'button',onclick:()=>download(`/api/runs/${run}/export.csv`)},'CSV'):null,
+      run?el('button',{class:'tbtn',type:'button',onclick:()=>download(`/api/runs/${run}/export.sarif`)},'SARIF'):null));
+  const openN=rows.filter(x=>x.g!=='Hidden').length, doneN=rows.filter(x=>x.g!=='Hidden'&&x.mine).length;
+  const prog=el('div',{class:'ibprog','data-tour':'prog'},el('span',{},el('b',{text:`${doneN} of ${openN}`}),' open alerts reviewed by you'),el('span',{class:'pbar'},el('i',{style:`width:${openN?doneN/openN*100:0}%`})),
+    el('span',{class:'tabhelp'},el('b',{text:TN[S.ib.tab]+': '}),GX[S.ib.tab]));
+  return [stats,prog];
+}
+function viewInbox(){
+  const {rows,T}=ibTabs(); const list=ibSorted(T);
+  S.ib.n=S.ib.n||60;
+  const ix=S.ib.open?list.findIndex(x=>x.id===S.ib.open):-1;
+  if(S.ib.open&&ix<0){ S.ib.open=null; }
+  if(!S.ib.open){                                   /* ---- list view ---- */
+    INBOX={list,a:null,mode:'list'}; CUR=null;
+    const box=el('div',{class:'ibl-body'}), title=el('b');
+    const fill=()=>{ const L=ibSorted(ibTabs().T); INBOX.list=L; const shown=L.slice(0,S.ib.n);
+      title.textContent=`${TN[S.ib.tab]} · ${L.length}${S.ib.q?' found':''}`;
+      box.replaceChildren(L.length?el('div',{class:'ibl-rows'},...ibRowsEl(shown,'ibl-row',x=>ibOpen(x.id))):el('div',{class:'empty',text:S.ib.q?'No alert matches your search.':'Nothing left in this list.'}),
+        L.length>shown.length?el('button',{class:'tbtn ibl-more',type:'button',onclick:()=>{S.ib.n+=60;fill();}},`Show ${Math.min(60,L.length-shown.length)} more (${L.length-shown.length} left)`):''); };
+    const search=el('input',{type:'search',class:'ibl-q',placeholder:'Search by file, title or CWE',value:S.ib.q||'','aria-label':'Search alerts'});
+    search.addEventListener('input',()=>{ S.ib.q=search.value; S.ib.n=60; fill(); });
+    const grp=el('label',{class:'ibl-grp','data-tour':'grp'},el('input',{type:'checkbox',checked:!!S.ib.grp,onchange:e=>{ S.ib.grp=e.target.checked; S.ib.n=60; fill(); }}),'Group by file');
+    $('#view').replaceChildren(...ibHead(rows,T),el('div',{class:'ibl','data-tour':'list'},
+      el('div',{class:'ibl-h'},title,el('span',{class:'hint',text:'Tap an alert to review it.'}),el('span',{class:'sp'}),search,grp),box));
+    fill(); return;
+  }
+  /* ---- review view: one alert across the whole page ---- */
+  const i=ix, a=list[i]; S.ib.id=a.id;
+  const done=nv=>{ const L=ibSorted(ibTabs().T); if(nv&&S.ib.tab!=='Mine'){ const nx=L.find((x,k)=>k>=i&&x.id!==a.id)||L[L.length-1]; S.ib.open=nx?nx.id:null; } render(); };
+  INBOX={list,a,next:list[i+1]||list[i-1]||null,done,mode:'review'}; CUR={a,list,full:false};
+  const go=k=>{ S.ib.open=list[k].id; render(); scrollTo(0,0); };
+  const bar=el('div',{class:'rvbar','data-tour':'rvbar'},
+    el('button',{class:'tbtn',type:'button',onclick:ibBack},'← Back to list'),
+    el('button',{class:'tbtn rvlist',type:'button',onclick:()=>ibDrawer(true)},el('span',{class:'ham'}),'Show list'),
+    el('span',{class:'rvgrp'},el('span',{class:'pill '+(S.ib.tab==='Mine'?'Review':S.ib.tab==='All'?'Hidden':S.ib.tab),text:TN[S.ib.tab]})),
+    el('span',{class:'sp'}),
+    el('button',{class:'tbtn',type:'button',disabled:i<=0,'aria-label':'Previous alert',onclick:()=>go(i-1)},'‹ Previous'),
+    el('span',{class:'pos',text:`${i+1} of ${list.length}`}),
+    el('button',{class:'tbtn',type:'button',disabled:i>=list.length-1,'aria-label':'Next alert',onclick:()=>go(i+1)},'Next ›'),
+    el('span',{class:'keys'},el('kbd',{text:'J'}),el('kbd',{text:'K'}),' move · ',el('kbd',{text:'R'}),el('kbd',{text:'F'}),el('kbd',{text:'U'}),' decide · ',el('kbd',{text:'Esc'}),' list'));
+  $('#view').replaceChildren(bar,el('div',{class:'rv'},
+    el('div',{class:'rv-code','data-tour':'code'},codeDoc(a)),
+    el('div',{class:'rv-ana'},analysis(a,done))),ibDrawerEl(list,a));
+}
+function ibDrawerEl(list,a){
+  const rowsEl=el('div',{class:'ibd-rows'},...ibRowsEl(list.slice(0,Math.max(S.ib.n,list.indexOf(a)+20)),'ibd-row',x=>{ S.ib.open=x.id; S.ib.drawer=false; render(); scrollTo(0,0); },a));
+  const d=el('div',{class:'ibd'+(S.ib.drawer?' open':''),id:'ibDrawer'},
+    el('div',{class:'ibd-scrim',onclick:()=>ibDrawer(false)}),
+    el('aside',{class:'ibd-p',role:'dialog','aria-label':'Alert list'},
+      el('div',{class:'ibd-h'},el('b',{text:`${TN[S.ib.tab]} · ${list.length}`}),el('span',{class:'sp'}),el('button',{class:'tbtn',type:'button','aria-label':'Hide list',onclick:()=>ibDrawer(false)},'Hide')),rowsEl));
+  requestAnimationFrame(()=>{ const on=rowsEl.querySelector('.on'); if(on) rowsEl.scrollTop=on.offsetTop-rowsEl.clientHeight/3; });
+  return d;
+}
+function ibDrawer(open){ S.ib.drawer=open; const d=$('#ibDrawer'); if(d) d.classList.toggle('open',open); if(open){ const on=d&&d.querySelector('.ibd-row.on'); const r=d&&d.querySelector('.ibd-rows'); if(on&&r) r.scrollTop=on.offsetTop-r.clientHeight/3; } }
+addEventListener('keydown',e=>{ if((S.view!=='issues'&&S.view!=='review')||!INBOX||TOUR||e.target.closest('textarea,input,select')||e.metaKey||e.ctrlKey||e.altKey||$('#layer').children.length) return;
+  const k=e.key.toLowerCase();
+  if(INBOX.mode==='list'){ if((k==='j'||k==='enter')&&INBOX.list.length&&e.target===document.body){ ibOpen(INBOX.list[0].id); } return; }
+  const {list,a}=INBOX, i=list.indexOf(a);
+  if(k==='escape'){ if(S.ib.drawer) ibDrawer(false); else ibBack(); return; }
+  if(k==='j'&&i<list.length-1){ S.ib.open=list[i+1].id; render(); }
+  else if(k==='k'&&i>0){ S.ib.open=list[i-1].id; render(); }
+  else if(k==='l') ibDrawer(!S.ib.drawer);
+  else if({r:'real',f:'fp',u:'unsure'}[k]) decide(a,{r:'real',f:'fp',u:'unsure'}[k],INBOX.done); });
+
 
 /* ---------------- Projects: code map and one card per project ---------------- */
-function stackBar(c,r,h,t,hgt){ t=t||1; return el('div',{class:'sbar',style:`height:${hgt||6}px;min-width:0`,title:`${c} confirmed · ${r} need review · ${h} auto-ignored`},
+function stackBar(c,r,h,t,hgt){ t=t||1; return el('div',{class:'sbar',style:`height:${hgt||6}px;min-width:0`,title:`${c} likely real · ${r} need review · ${h} hidden`},
   el('span',{style:`width:${c/t*100}%;background:var(--k-conf)`}),el('span',{style:`width:${r/t*100}%;background:var(--k-rev)`}),el('span',{style:`width:${h/t*100}%;background:var(--k-hid)`})); }
 S.cm={p:null,dir:null};
 function tmap(items,x,y,w,h,out){ if(!items.length) return; if(items.length===1){ out.push({...items[0],x,y,w,h}); return; }
@@ -645,7 +776,7 @@ function viewProjects(){
         x.crit?el('span',{class:'pc-crit',text:`${x.crit} critical`}):el('span',{class:'pc-ok',text:'no critical'})),
       el('div',{class:'pc-meta',title:last?last.target:'',text:last?`Last scan ${stamp(last.created)} · ${modelName(last.model)} · ${money(last.cost)}`:''}),
       stackBar(x.Confirmed,x.Review,x.Hidden,x.t),
-      el('div',{class:'pc-nums'},...[['Confirmed','Confirmed','var(--k-conf)'],['Review','Need review','var(--k-rev)'],['Hidden','Auto-ignored','var(--k-hid)']].map(([g,l,c])=>
+      el('div',{class:'pc-nums'},...[['Confirmed',GN.Confirmed,'var(--k-conf)'],['Review',GN.Review,'var(--k-rev)'],['Hidden',GN.Hidden,'var(--k-hid)']].map(([g,l,c])=>
         el('button',{type:'button',onclick:()=>drill(`${p} · ${GN[g]}`,rows.filter(a=>a.p===p&&a.g===g))},el('b',{text:x[g]}),el('span',{},el('i',{style:'background:'+c}),l)))),
       el('div',{class:'pc-f'},el('button',{class:'tbtn',type:'button',onclick:()=>drill(`${p} · open issues`,rows.filter(a=>a.p===p&&open(a)))},`View ${op} open`),
         last?el('button',{class:'tbtn',type:'button',onclick:()=>openScan(last.target)},'Scan again'):null,
@@ -686,7 +817,7 @@ function viewScans(){
   if(active.length) v.append(el('div',{class:'panel'},el('div',{class:'ph'},el('h2',{text:'Running now'})),el('div',{class:'fix'},...active.map(j=>el('button',{type:'button',onclick:()=>openScan(null,j.id)},
     el('span',{class:'pill Review',text:jobLabel(j)}),el('span',{style:'min-width:0'},el('b',{text:j.project}),el('span',{class:'loc',text:j.state==='judging'?`${j.done} of ${j.total} checks · ${j.current||''}`:j.folder})),el('span',{class:'tag',text:'Open'}))))));
   const tc=runs.reduce((s,r)=>s+r.cost,0), ta=runs.reduce((s,r)=>s+r.alerts,0), th=runs.reduce((s,r)=>s+r.hidden,0);
-  const strip=el('div',{class:'sstrip'},...[['Scans',runs.length],['Auto-ignored',th+' of '+ta],['Spent',money(tc)]].map(([l,n])=>el('div',{},el('span',{text:l}),el('b',{text:n}))));
+  const strip=el('div',{class:'sstrip'},...[['Scans',runs.length],['Hidden',th+' of '+ta],['Spent',money(tc)]].map(([l,n])=>el('div',{},el('span',{text:l}),el('b',{text:n}))));
   const today=new Date().toISOString().slice(0,10);
   const tb=el('tbody'); let day=null;
   const compare=r=>{ const prev=RUNS.find(x=>x.target===r.target&&x.created<r.created); S.cmp={a:prev?prev.id:'',b:r.id}; go('compare'); };
@@ -696,7 +827,7 @@ function viewScans(){
       el('td',{'data-l':'Scan'},el('b',{class:'st',text:timeOf(r.created)})),
       el('td',{'data-l':'Project'},el('b',{style:'color:var(--ink)',title:r.target,text:r.project})),
       el('td',{'data-l':'Model'},el('span',{class:'mchip'},el('i',{style:'background:'+modelCol(r.model)}),modelName(r.model))),
-      el('td',{class:'w','data-l':'AI result'},el('div',{style:'display:grid;gap:4px;min-width:140px'},stackBar(r.confirmed||0,rv,r.hidden,r.alerts),el('span',{class:'sub',style:'font-size:12px;color:var(--muted)',text:so?`${r.alerts} alerts, not judged`:`${r.hidden} of ${r.alerts} auto-ignored`}))),
+      el('td',{class:'w','data-l':'AI result'},el('div',{style:'display:grid;gap:4px;min-width:140px'},stackBar(r.confirmed||0,rv,r.hidden,r.alerts),el('span',{class:'sub',style:'font-size:12px;color:var(--muted)',text:so?`${r.alerts} alerts, not judged`:`${r.hidden} of ${r.alerts} hidden`}))),
       el('td',{'data-l':'Cost'},el('span',{class:'num',text:money(r.cost)})),
       el('td',{'data-l':'Time'},el('span',{text:dur(r.seconds)})),
       el('td',{'data-l':'Status'},r.partial?el('span',{class:'pill Review',title:r.partial,text:'Stopped early'}):el('span',{class:'okt',text:'Complete'})),
@@ -730,7 +861,7 @@ function viewDecisions(){
     el('td',{'data-l':'You said'},el('span',{class:'mtag '+a.mine,text:MINE_N[a.mine]}),a.g!=='Review'?el('span',{class:'hint',style:'display:block',text:agree(a)?'agrees with AI':'overrules AI'}):null),
     el('td',{class:'w','data-l':'Note'},a.review.note?el('span',{class:'dnote',text:a.review.note}):el('span',{class:'hint',text:'no note'})),
     el('td',{'data-l':'When'},el('b',{style:'color:var(--ink);font-weight:600',text:stamp(a.review.updated)}),a.history.length>1?el('span',{class:'hint',style:'display:block',text:`changed ${a.history.length-1} time${a.history.length>2?'s':''}`}):null))));
-  v.replaceChildren(el('div',{class:'panel'},el('div',{class:'ph'},el('h2',{text:'Your decisions'}),el('span',{class:'sub',text:`${all.length} on ${S.run?'this scan':'the latest scans'} · notes are kept with each one`}),el('span',{class:'sp'}),
+  v.replaceChildren(el('div',{class:'panel'},el('div',{class:'ph'},el('h2',{text:'Reviewed by you'}),el('span',{class:'sub',text:`${all.length} on ${S.run?'this scan':'the latest scans'} · notes are kept with each one`}),el('span',{class:'sp'}),
       el('button',{class:'tbtn',type:'button',title:'Every decision on every scan, with notes',onclick:()=>download('/api/decisions.csv')},'Export CSV')),
     el('div',{class:'pb',style:'display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between'},chips,search),
     el('div',{style:'overflow-x:auto'},el('table',{class:'otab stab dtab'},el('thead',{},el('tr',{},...['Alert','AI said','You said','Note','When'].map(h=>el('th',{text:h})))),rows.length?tb:el('tbody',{},el('tr',{},el('td',{colspan:5,class:'empty',text:all.length?'No decisions match.':'No decisions yet. Open an alert and tap Real, False alarm or Not sure.'})))))));
@@ -991,31 +1122,33 @@ function viewIntegrations(){
   v.append(el('div',{class:'g g-11'},
     el('div',{class:'panel'},el('div',{class:'ph'},el('h2',{text:'Check every pull request'})),el('div',{class:'pb',style:'display:grid;gap:12px'},
       el('div',{style:'color:var(--muted);max-width:65ch',text:'Add this file as .github/workflows/triage.yml. Each repository owner stores their own API key as a GitHub secret, so nobody shares a key and no code goes to a server of ours.'}),code)),
-    kvPanel('What appears on GitHub',[['Code scanning (SARIF)','Alerts on the changed lines, with the AI verdict and fix'],['Auto-ignored alerts','Uploaded as dismissed, with the AI reason'],['Pull request check','Fails when a confirmed critical or high issue is added']])));
+    kvPanel('What appears on GitHub',[['Code scanning (SARIF)','Alerts on the changed lines, with the AI verdict and fix'],['Hidden alerts','Uploaded as dismissed, with the AI reason'],['Pull request check','Fails when a confirmed critical or high issue is added']])));
 }
 
 /* ---------------- public read-only demo ---------------- */
 const REPO='https://github.com/zainab-nooh/llm-sast-triage';
+const RULES_LICENSE='https://semgrep.dev/legal/rules-license';
+function licenceNote(){ return el('span',{class:'licnote'},'Non-commercial and for education only. The scans use Semgrep community rules under the ',el('a',{href:RULES_LICENSE,target:'_blank',rel:'noopener noreferrer',text:'Semgrep Rules License v1.0'}),'.'); }
 function demoNote(){
   return el('div',{class:'demonote'},
-    el('div',{},el('b',{text:'Online demo: the demo model only. '}),el('span',{text:'It runs the real scanners (Semgrep and Bandit) and the full pipeline, but the AI step is replaced by a few fixed rules, so its verdicts are only an example. Scans are shared with other visitors and limited to small public repositories, one at a time. The full app also runs Claude Haiku 5.5, Claude Sonnet 5.5 or a local Qwen model, on your own folders.'})),
+    el('div',{},el('b',{text:'Online demo: the demo model only. '}),el('span',{text:'It runs the real scanners (Semgrep and Bandit) and the full pipeline, but the AI step is replaced by a few fixed rules, so its verdicts are only an example. Scans are shared with other visitors and limited to small public repositories, one at a time. The full app also runs Claude Haiku 5.5, Claude Sonnet 5.5 or a local Qwen model, on your own folders.'}),el('p',{class:'licp'},el('b',{text:'Licence. '}),licenceNote())),
     el('a',{class:'go',href:REPO,target:'_blank',rel:'noopener noreferrer'},'Get it on GitHub'));
 }
 function setDemo(){
   if(document.documentElement.classList.contains('demo')) return;
   document.documentElement.classList.add('demo');
-  const b=el('div',{class:'demobar'},el('b',{text:'Online demo.'}),el('span',{text:' Sample results from public projects. Scans use the demo model, and saving decisions is off.'}),
-    el('a',{href:REPO,target:'_blank',rel:'noopener noreferrer',text:'Get the app on GitHub'}));
+  const b=el('div',{class:'demobar'},el('b',{text:'Online demo of a student project.'}),el('span',{text:' Sample results from public projects. Scans use the demo model, and saving decisions is off.'}),
+    el('a',{href:REPO,target:'_blank',rel:'noopener noreferrer',text:'Get the app on GitHub'}),el('div',{class:'demolic'},licenceNote()));
   $('.main').prepend(b);
   const foot=$('.nav-foot'); if(foot&&foot.children[1]) foot.children[1].replaceChildren(el('span',{class:'dot'}),'Public demo, read-only');
 }
 
 /* ---------------- routing: every page has its own link (#dashboard, #issues, #issue/<id>, ...) ---------------- */
-const PAGES={dashboard:['Overview','Dashboard',viewDash],report:['Overview','OWASP Top 10',viewOwasp],issues:['Triage','Triage inbox',viewInbox],review:['Triage','Needs your review',viewInbox],
-  decisions:['Triage','Your decisions',viewDecisions],newscan:['Scans','New scan',viewNewScan],projects:['Scans','Projects',viewProjects],scans:['Scans','Scan history',viewScans],
+const PAGES={dashboard:['Overview','Dashboard',viewDash],report:['Overview','OWASP Top 10',viewOwasp],issues:['Triage','Triage inbox',viewInbox],review:['Triage','Needs review',viewInbox],
+  decisions:['Triage','Reviewed by you',viewDecisions],newscan:['Scans','New scan',viewNewScan],projects:['Scans','Projects',viewProjects],scans:['Scans','Scan history',viewScans],
   compare:['Scans','Compare scans',viewCompare],config:['Setup','Models & settings',viewConfig],integrations:['Setup','GitHub',viewIntegrations]};
 const NEEDS_DATA=['dashboard','report','issues','review','projects','decisions'];
-const MNAV=[['dashboard','Dashboard'],['issues','Inbox'],['review','Needs review'],['decisions','Decisions'],['newscan','New scan'],['projects','Projects'],['scans','Scans'],['compare','Compare'],['report','OWASP'],['config','Settings'],['integrations','GitHub']];
+const MNAV=[['dashboard','Dashboard'],['issues','Inbox'],['review','Needs review'],['decisions','Reviewed by you'],['newscan','New scan'],['projects','Projects'],['scans','Scans'],['compare','Compare'],['report','OWASP'],['config','Settings'],['integrations','GitHub']];
 function setTitle(crumb,title){ $('#crumb').textContent=crumb; $('#title').textContent=title; document.title=title+' · SAST Triage'; }
 function navOn(page){
   document.querySelectorAll('.nav a[data-v]').forEach(a=>a.classList.toggle('on',a.dataset.v===page));
@@ -1036,11 +1169,11 @@ function route(){
   if(page!=='issue') CUR=null;
   S.view=page; setTitle(PAGES[page][0],PAGES[page][1]); navOn(page); render();
 }
-function render(){
+function render(){ if(TOUR) endTour();
   if(!STATUS) return;
   if(S.view==='issue'){ if(CUR) openIssue(CUR.a,CUR.list,true); drawCounts(); return; }
   renderBar(); const v=$('#view');
-  if(NEEDS_DATA.includes(S.view)&&!A.length&&!S.run) emptyState(v); else PAGES[S.view][2]();
+  if(NEEDS_DATA.includes(S.view)&&!A.length&&!S.run) emptyState(v); else { PAGES[S.view][2](); guideHint(); }
   drawCounts(); drawRunBox();
 }
 function drawCounts(){ $('#navCount').textContent=A.filter(open).length; $('#navReview').textContent=A.filter(a=>a.g==='Review'&&!a.mine).length; $('#navMine').textContent=A.filter(a=>a.mine).length; }
@@ -1055,7 +1188,8 @@ function noToken(){
 const LIVE={sig:'',at:0,pending:false};
 const runSig = runs => runs.map(r=>r.id+':'+r.alerts+':'+(r.partial||'')).join(',');
 function liveSig(runs, jobs){ return runSig(runs)+'|'+jobs.map(j=>j.id+':'+j.state).join(','); }
-function canRender(){ const f=document.activeElement; return !$('#layer').children.length&&!(f&&f.closest&&f.closest('#view')&&f.matches('input,textarea,select'))&&!['newscan','compare'].includes(S.view); }
+let LAST_SCROLL=0; addEventListener('scroll',()=>{LAST_SCROLL=Date.now();},{passive:true,capture:true});
+function canRender(){ const f=document.activeElement; return Date.now()-LAST_SCROLL>2000&&!$('#layer').children.length&&!(f&&f.closest&&f.closest('#view')&&f.matches('input,textarea,select'))&&!['newscan','compare'].includes(S.view); }
 async function reloadLive(force){
   const ids=CUR?{a:CUR.a.id,list:CUR.list.map(x=>x.id)}:null;
   try{ await load(); }catch(e){ return; }
@@ -1073,6 +1207,106 @@ async function liveTick(){
 }
 function drawLive(){ const s=Math.round((Date.now()-LIVE.at)/1000); $('#liveTxt').textContent='Live · updated '+(s<10?'just now':s<90?s+' s ago':Math.round(s/60)+' min ago'); }
 
+
+/* ---------------- page tour: a few steps per page, Next / Back / Close, replay with the ? button ---------------- */
+const TOURS={
+ dashboard:[['kpis','The main numbers','All alerts is everything the scanners found. The others show how the AI sorted them and what you have done. Point at a number to see what it means, click it to open those alerts.'],
+  ['#fbar','Filters','Pick projects or severities here. Every number and chart on the page follows this choice. Open these shows the matching alerts.'],
+  ['journey','Alert journey','What happened to every alert: found by the scanner, sorted by the AI, then checked by you. Click a band to open those alerts.'],
+  ['fix','Fix these first','Open alerts you have not marked yet, most severe first.'],
+  ['more','More charts','The other charts are here. Click to open them. The page remembers your choice.'],
+  ['#tourBtn','Need this again?','Every page has its own guide. Press Page guide at the top of any page to open it.']],
+ issues:[['stats','The groups','Needs review is where to start: the AI was not sure, so a person decides. The other groups hold the alerts the AI thinks are real, the ones it hid, and the ones you already marked. Click a group to list its alerts.'],
+  ['prog','Your progress','How many open alerts you have reviewed so far. The line on the right says what the chosen group means.'],
+  ['list','The alert list','Most severe first. Each row shows the file, the AI result and how sure it was. Use the search box to find an alert, and tap one to review it on a full page.'],
+  ['grp','Group by file','Puts alerts from the same file together, so you can review code you have already read in one go.'],
+  ['rvbar','Moving around','Back to list returns to the list where you left it. Show list slides the list in from the side. Previous and Next move through the alerts, or press J and K.'],
+  ['code','The code','The flagged line has an arrow. Dots mark the lines the AI used as evidence. Lines the AI did not see are folded away.'],
+  ['short','The answer first','One plain sentence with the AI result, then the facts, what the problem is and what to do.'],
+  ['why','Full reasoning','The AI’s own words and its suggested fix. Dotted words explain themselves when you point at them.'],
+  ['decide','Your decision','Mark the alert as Real vulnerability, False alarm or Not sure, with R, F or U. The next alert opens by itself.']],
+ issue:[['short','The answer first','One plain sentence with the AI result.'],['facts','The facts','How sure the AI was, the checks it made and the lines it used as evidence.'],
+  ['why','Full reasoning','The AI’s own words and its suggested fix.'],['decide','Your decision','Mark the alert and add a note.']],
+ decisions:[['#view .panel .ph h2','Reviewed by you','This page lists every alert you have marked, so you can check your own work and keep a record.'],
+  ['#view .panel .pb .ib-tabs','Filter by your decision','Show all your decisions, or only the ones you marked Real, False alarm or Not sure. The number is how many are in each.'],
+  ['#view .panel .pb input.nsi','Search','Type part of a note, file name or weakness type to find a decision.'],
+  ['#view .dtab','Your decisions','Each row shows the alert, what the AI said, what you said and your note. "Overrules AI" means you disagreed with it. Click a row to open the alert and see the history of changes.'],
+  ['#view .panel .ph .tbtn','Export','Download all your decisions and notes as a CSV file, for example for a report.']],
+ report:[['#fbar','Filters','Choose which projects and severities to include. The tiles and the table follow this choice. Open these lists the matching alerts.'],
+  ['.otiles','The ten OWASP categories','One tile for each OWASP Top 10:2025 category. Grey tiles have no alerts. Click a tile to show only that category in the table.'],
+  ['#view .panel:has(.otab) .otab','Alerts by weakness type','Each row is one weakness type with its policy rule, severity and AI result. Click a row to open its alerts.'],
+  ['#view .panel:has(.otab) .leg','Choose what to count','Tick or untick these groups to change which alerts the table counts.']],
+ newscan:[['.demonote','About the online demo','What the demo can and cannot do, and the licence it runs under. The full app runs on your own computer.'],
+  ['.nsgrid .nsc:first-child .nsf:first-child','What to scan','Paste a public GitHub link. In the full app you can also give a folder on your computer.'],
+  ['#nsRefBox','Branch, tag or commit','Optional. Leave it empty to scan the main branch.'],
+  ['.nsgrid .nsc:first-child .nsf:nth-child(3)','Scanners','Shows whether Semgrep and Bandit are ready. Both run on every scan.'],
+  ['.nsgrid .nsc:first-child .nsf:nth-child(4)','Weakness types','The six types the AI was tested on. Untick any you do not want checked.'],
+  ['.nsgrid .nsc:nth-child(2) .nsf:nth-child(1)','AI model','Which model checks the alerts. The online demo offers only the free demo model.'],
+  ['.nsgrid .nsc:nth-child(2) .nsf:nth-child(2)','Spending limit','The scan stops when it reaches this amount. Alerts it did not reach are kept for you to review, never hidden.'],
+  ['.nsgrid .nsc:nth-child(2) .nsf:nth-child(3)','Fixed settings','The judging settings are locked to the values measured in the evaluation, so every scan is judged the same way.'],
+  ['.nsest','Check before you spend','After Check cost, this shows how many alerts the AI will check and the expected cost and time.'],
+  ['.nsact','Start the scan','Press Check cost first, then Start scan. You can cancel at any time and keep the results so far.']],
+ projects:[['#view .panel:has(.tm) .seg','Pick a project','The five projects with the most alerts. Use the list next to them for any other project.'],
+  ['.tm','Code map','Each box is a folder or file. A bigger box has more alerts, a darker box has more critical ones. Click a folder to zoom in, or a file to see its alerts.'],
+  ['.cm-crumb','Where you are','After zooming in, click the project name here to go back up.'],
+  ['#pSort','Sort the projects','Sort the cards by open alerts, critical alerts or name.'],
+  ['.pcard','One card per project','The latest scan of each project. Click the name for its open alerts, or a number to see those alerts.']],
+ scans:[['#fbar','Filters','Choose which projects to show. The timeline and the list follow this choice.'],
+  ['.tl','Timeline','Each stick is one scan. A taller stick means more alerts were checked, and the dot colour shows the model. Click a model to show only its scans.'],
+  ['.sstrip','Totals','How many scans there are, how many alerts the AI hid, and how much the scans cost in total.'],
+  ['#view .stab','Every scan','One row per scan with its project, model, result, cost and time. Scans that stopped early are marked.'],
+  ['#view .stab tbody tr.srow .sacts','Open or download','Open a scan to see only its alerts, or download its HTML report, CSV file or SARIF file.'],
+  ['#view .panel:has(.stab) .ph .tbtn','Compare two scans','See what changed between two scans of the same project.']],
+ compare:[['.cmp-pick','Pick two scans','Choose the older scan as Before (A) and the newer one as After (B), ideally of the same project.'],
+  ['#view > :nth-child(2)','What changed','Alerts whose AI result changed come first, then alerts found in only one of the scans, then the ones that stayed the same.']],
+ config:[['#view > .panel:nth-child(1)','Models','The AI models the tool can use and what they cost. Claude Haiku 5.5 is the model that was evaluated.'],
+  ['#view > .panel:nth-child(2)','Scanners','Semgrep and Bandit find the alerts. This shows whether each one is installed.'],
+  ['#view > .panel:nth-child(3)','Locked settings','How the AI judges alerts. These are fixed to the values measured in the evaluation, so results stay comparable.'],
+  ['#view > .panel:nth-child(4)','Security of this app','How the app protects your code and your API key.']],
+ integrations:[['#view .runban','Status','Shows whether the GitHub check is set up yet.'],
+  ['#view .g > .panel:nth-child(1)','Check every pull request','Copy this file into your repository to run the tool on every pull request.'],
+  ['#view .g > .panel:nth-child(2)','What appears on GitHub','The alerts, the hidden ones with the AI reason, and a check that fails when a serious problem is found.']]};
+TOURS.review=TOURS.issues;
+let TOUR=null;
+const tourEl=s=>{ try{ return document.querySelector(/^[#.\[]/.test(s)||/[ :>]/.test(s)?s:'[data-tour="'+s+'"]'); }catch(e){ return null; } };
+function startTour(){ closeWelcome(); const gh=$('#guideHint'); if(gh) gh.remove(); const steps=(TOURS[S.view]||[]).filter(s=>{ const e=tourEl(s[0]); return e&&e.getClientRects().length; });
+  if(!steps.length){ toastMsg('No tour for this page yet.'); return; } TOUR={steps,i:0}; drawTour(); }
+function endTour(){ TOUR=null; $('#tourLayer').replaceChildren(); }
+function drawTour(){
+  const L=$('#tourLayer'); if(!TOUR){ L.replaceChildren(); return; }
+  const [sel,h,p]=TOUR.steps[TOUR.i], e=tourEl(sel); if(!e){ endTour(); return; }
+  e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(), pad=6, last=TOUR.i===TOUR.steps.length-1;
+  const nx=el('button',{class:'go',type:'button',onclick:()=>{ if(last) endTour(); else { TOUR.i++; drawTour(); } }},last?'Done':'Next');
+  const page=(PAGES[S.view]||['',''])[1]||'This page';
+  const dots=el('span',{class:'tdots'},...TOUR.steps.map((_,k)=>el('i',{class:k===TOUR.i?'on':''})));
+  const pop=el('div',{class:'tpop',role:'dialog','aria-label':'Page guide'},el('div',{class:'thead'},el('span',{class:'tbadge',text:'Page guide'}),el('span',{class:'tpage',text:page})),el('h3',{text:h}),el('p',{text:p}),el('div',{class:'tstep'},dots,el('span',{class:'fl',text:`Step ${TOUR.i+1} of ${TOUR.steps.length}`})),
+    el('div',{class:'tacts'},el('button',{class:'tbtn',type:'button',onclick:endTour},'Close'),el('span',{class:'sp'}),TOUR.i?el('button',{class:'tbtn',type:'button',onclick:()=>{TOUR.i--;drawTour();}},'Back'):null,nx));
+  let spot=L.querySelector('.tspot'); const box=`left:${r.left-pad}px;top:${r.top-pad}px;width:${r.width+pad*2}px;height:${r.height+pad*2}px`;
+  if(!spot){ spot=el('div',{class:'tspot enter',style:box}); L.replaceChildren(el('div',{class:'tcatch',onclick:endTour}),spot); setTimeout(()=>spot.classList.remove('enter'),450); }
+  else { spot.style.cssText=box; spot.classList.remove('beat'); void spot.offsetWidth; spot.classList.add('beat'); }
+  const oldPop=L.querySelector('.tpop'); if(oldPop) oldPop.remove(); L.append(pop);
+  const pr=pop.getBoundingClientRect(), H=innerHeight; let top=r.bottom+14; if(top+pr.height>H-12) top=Math.max(12,r.top-pr.height-14); if(top+pr.height>H-12) top=H-pr.height-12;
+  pop.style.top=top+'px'; pop.style.left=Math.min(Math.max(16,r.left),innerWidth-pr.width-16)+'px'; nx.focus(); }
+addEventListener('keydown',e=>{ if(!TOUR) return; if(e.key==='Escape') endTour(); else if(e.key==='ArrowRight'&&TOUR.i<TOUR.steps.length-1){TOUR.i++;drawTour();} else if(e.key==='ArrowLeft'&&TOUR.i){TOUR.i--;drawTour();} else return; e.stopImmediatePropagation(); e.preventDefault(); },true);
+addEventListener('resize',()=>{ if(TOUR) drawTour(); });
+let TOUR_SEEN=false; try{ TOUR_SEEN=localStorage.getItem('tourSeen')==='1'; }catch(e){}
+function markTourSeen(){ TOUR_SEEN=true; try{ localStorage.setItem('tourSeen','1'); }catch(e){} }
+function closeWelcome(){ const w=$('#welcomeCard'); if(w) w.remove(); }
+function welcomeCard(){ if(TOUR_SEEN||$('#welcomeCard')) return;
+  document.body.append(el('div',{class:'wcard',id:'welcomeCard',role:'dialog','aria-label':'Welcome'},el('h3',{text:'New here?'}),
+    el('p',{text:'A short guide shows what each part of this page does. Every page has its own guide: open it any time with the Page guide button at the top.'}),
+    el('div',{class:'tacts'},el('button',{class:'go',type:'button',onclick:()=>{markTourSeen();startTour();}},'Show me around'),el('button',{class:'tbtn',type:'button',onclick:()=>{markTourSeen();closeWelcome();}},'Not now')))); }
+$('#tourBtn').addEventListener('click',()=>{ markTourSeen(); markPageSeen(); startTour(); });
+let PAGE_SEEN={}; try{ PAGE_SEEN=JSON.parse(localStorage.getItem('guideSeen')||'{}'); }catch(e){}
+function markPageSeen(v){ v=v||S.view; PAGE_SEEN[v]=1; try{ localStorage.setItem('guideSeen',JSON.stringify(PAGE_SEEN)); }catch(e){} const h=$('#guideHint'); if(h) h.remove(); }
+function guideHint(){ const old=$('#guideHint'); if(old) old.remove();
+  const v=S.view; if(!TOURS[v]||v==='dashboard'||v==='issue'||PAGE_SEEN[v]||!TOUR_SEEN) return; const steps=TOURS[v].filter(s=>tourEl(s[0]));
+  const page=(PAGES[v]||['',''])[1];
+  $('#view').prepend(el('div',{class:'ghint',id:'guideHint',role:'note'},el('span',{class:'q',text:'?'}),
+    el('span',{},el('b',{text:`New to ${page}? `}),`A ${steps.length}-step guide shows how to use this page. You can open it again any time with the Page guide button at the top.`),
+    el('span',{class:'sp'}),el('button',{class:'go',type:'button',onclick:()=>{ markPageSeen(v); startTour(); }},'Show me how'),
+    el('button',{class:'tbtn',type:'button',onclick:()=>markPageSeen(v)},'Not now'))); }
+
 /* ---------------- header: search, light / dark, new scan ---------------- */
 $('#gsearch').addEventListener('keydown',e=>{ if(e.key!=='Enter') return; const q=e.target.value.trim().toLowerCase(); if(!q) return;
   const hits=A.filter(a=>[a.file,a.cwe,CWE[a.cwe][0],RULE[a.cwe]||'',a.rule_full,a.title,a.p,a.msg].join(' ').toLowerCase().includes(q)); drill(`Search: ${e.target.value.trim()}`,hits); });
@@ -1089,7 +1323,7 @@ let rw=innerWidth<760; addEventListener('resize',()=>{ const n=innerWidth<760; i
 async function boot(){
   showLoading(); LOADING=true;
   try{ await load(); }catch(e){ LOADING=false; if(e.message!=='no token') $('#view').replaceChildren(el('div',{class:'panel'},el('div',{class:'empty',text:e.message}))); return; }
-  LOADING=false; route();
+  LOADING=false; route(); setTimeout(welcomeCard,700);
   setInterval(liveTick,5000); setInterval(drawLive,10000);
 }
 boot();   // a normal install answers 401 without the token, which shows the start-link message; the public demo needs no token

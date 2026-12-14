@@ -42,8 +42,8 @@ flowchart LR
     D --> E[LLM verdict as JSON<br/>with cited evidence]
     E --> F[Verifier: do the cited<br/>lines exist?]
     F --> G{Fail-open gate}
-    G -- confident safe and verified --> H[Hidden, listed for audit]
-    G -- anything else --> I[Kept: Confirmed or Needs review]
+    G -- confident safe and verified --> H[Hidden - likely safe, listed for audit]
+    G -- anything else --> I[Kept: Likely real bug or Needs review]
 ```
 
 | Step | What happens |
@@ -140,20 +140,37 @@ In the web app press **New scan**, type `sample_target` (or `/scan` in Docker), 
   runs the scanners for free and shows the alert count and expected AI cost before you spend anything. An optional
   spending limit stops the AI; Cancel works at any point. Alerts the AI did not reach are kept and the scan is
   marked *partial*.
-- **Dashboard:** open issues, alerts waiting for you, noise removed, issues by project, weakness and OWASP Top 10.
-- **Issues:** filters (including *New since last scan*), and per alert the verdict, confidence, whether an attack
-  is feasible, the evidence lines, the code the model saw, a suggested fix, and buttons to record your own decision.
-- **Scans:** every run with model, cost and time; HTML report, CSV and SARIF downloads.
-- **Compare scans:** which alerts changed result between two scans (matched by code, not line number).
+- **Dashboard:** open issues, alerts waiting for you, noise removed, and issues by project, weakness and
+  OWASP Top 10. More charts are under *More charts*.
+- **Triage inbox:** the main place to review alerts. Each alert is in one of four groups:
+  *Likely real bug* (the AI traced untrusted input to the line), *Needs review* (the AI was not sure),
+  *Hidden (likely safe)* (the AI was confident and its evidence checked out; listed for audit) and
+  *Reviewed by you*. The page opens on a list you can search or group by file. Open an alert and it fills the
+  page: the code on one side, and on the other a one-line answer, the facts, the evidence lines, the AI's suggested
+  fix and its full reasoning. *Show list* slides the list in from the side. Record your decision as
+  *Real vulnerability*, *False alarm* or *Not sure* (keys R, F, U) and the next alert opens by itself.
+  J and K move between alerts and Esc goes back to the list.
+- **Needs review** and **Reviewed by you:** shortcuts to those groups. *Reviewed by you* compares your decisions
+  with the AI's and keeps the history of every change (CSV download).
+- **Projects, Scan history and Compare scans:** every scan with model, cost and time; HTML report, CSV and SARIF
+  downloads; which alerts changed result between two scans (matched by code, not line number).
+- **Page guide:** every page has a short step-by-step guide. It is offered on your first visit to a page and can be
+  opened again any time with the *Page guide* button at the top.
 - **Light and dark mode.**
 
 ### Public online demo
+
+Live demo: **https://llm-sast-triage.onrender.com** (free hosting, so the first visit can take a minute to wake up).
 
 `python -m codereview serve --demo --runs demo` shows the sample results in `demo/` to anyone, without a session key.
 Visitors can scan small public GitHub repositories (up to 300 Python files, one scan at a time) with the demo model
 only, so no API key is used. Saving decisions and scanning local folders are turned off.
 `scripts/make_demo_data.py` builds `demo/` from your own scans of public projects and removes local folder paths
 and decision notes. `Dockerfile.demo` runs the same thing on a free Docker host such as Render.
+
+**Licence notice.** The online demo is non-commercial and for education only. The scans use Semgrep community rules
+under the [Semgrep Rules License v1.0](https://semgrep.dev/legal/rules-license). The demo shows this notice in its
+banner and on the New scan page.
 
 ## Command line
 
@@ -313,11 +330,14 @@ Set a monthly spending limit in the Claude Console before using a real key.
 ## Status and acknowledgements
 
 - **v0.1-prototype:** pipeline and SQL injection prototype. **v0.2-full-tool:** all six CWEs, web app, Docker,
-  GitHub Action (feature freeze 2 Nov 2026). **v1.0:** after the final test-half run.
+  GitHub Action (feature freeze 2 Nov 2026). **v0.3-online-demo:** public demo. **v1.0:** clearer review screens
+  after the usability study (new group names, triage inbox with a full-page review, page guides).
+  Judging settings are unchanged since the final test-half run.
 - Supervisor: Talha Khan (Bahrain Polytechnic). Industry mentor: Kawther Altajer.
 - Built with Semgrep, Bandit, the OWASP Benchmark for Python, FastAPI and Claude.
 - AI assistance (Claude) was used for parts of the code and documentation, as declared in the thesis.
-- No licence has been chosen yet; all rights reserved until the repository is made public.
+- No open-source licence has been chosen for this code; all rights reserved. Semgrep community rules are used
+  under the Semgrep Rules License v1.0 (see [Public online demo](#public-online-demo)).
 
 
 ## Contact

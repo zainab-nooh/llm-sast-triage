@@ -16,13 +16,13 @@ CWES = {"CWE-89": ("SQL injection", "high"), "CWE-78": ("OS command injection", 
         "CWE-611": ("XML external entities", "high"), "CWE-614": ("Cookie without Secure flag", "medium")}
 SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 GENERIC = {"src", "web", "app", "lib", "code", "python"}   # folder names that say nothing about the project
-GROUPS = [("confirmed", "Confirmed by AI", "The model traced untrusted input to the flagged line. Fix these first."),
+GROUPS = [("confirmed", "Likely real bug", "The model traced untrusted input to the flagged line. Fix these first."),
           ("uncertain", "Needs review", "The model could not prove these safe or unsafe. A person should decide."),
           ("scanner_only", "Not checked by the AI",
            "No AI judgement: the weakness type has no policy rule, or the scan stopped before reaching them. Kept for a person."),
-          ("suppressed", "Hidden as likely false positives",
+          ("suppressed", "Hidden (likely safe)",
            "Hidden from the main list because the model was confident they are safe. Listed here so they can be audited.")]
-LABELS = {"real": "Real", "fp": "False alarm", "unsure": "Unsure"}
+LABELS = {"real": "Real vulnerability", "fp": "False alarm", "unsure": "Not sure"}
 
 
 def project_name(target: str) -> str:

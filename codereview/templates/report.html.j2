@@ -139,16 +139,16 @@ pre .ln.cite{background:var(--code-cite);box-shadow:inset 3px 0 0 var(--accent)}
 {% if partial %}<div class="partial"><b>Partial scan.</b> The AI check stopped early because {{ partial }}. Alerts it did not reach are listed under "Not checked by the AI" and were kept, never hidden. Do not use this run for evaluation.</div>{% endif %}
 <div class="kpis">
   <div class="kpi card"><span class="label">Alerts</span><span class="value">{{ total }}</span><span class="foot">from Semgrep and Bandit</span></div>
-  <div class="kpi card crit"><span class="label">Confirmed</span><span class="value">{{ groups.confirmed|length }}</span><span class="foot">fix first</span></div>
+  <div class="kpi card crit"><span class="label">Likely real bug</span><span class="value">{{ groups.confirmed|length }}</span><span class="foot">fix first</span></div>
   <div class="kpi card warn"><span class="label">Needs review</span><span class="value">{{ groups.uncertain|length + groups.scanner_only|length }}</span><span class="foot">a person decides</span></div>
-  <div class="kpi card ok"><span class="label">Hidden</span><span class="value">{{ groups.suppressed|length }}</span><span class="foot">{{ hidden_pct }}% less noise</span></div>
+  <div class="kpi card ok"><span class="label">Hidden (likely safe)</span><span class="value">{{ groups.suppressed|length }}</span><span class="foot">{{ hidden_pct }}% less noise</span></div>
   <div class="kpi card"><span class="label">Reviewed by you</span><span class="value">{{ reviewed }}</span><span class="foot">decisions saved in the app</span></div>
 </div>
 
 <section class="card">
   <div class="sec-h"><h2>Summary by weakness</h2></div>
   {% if by_cwe %}<div class="tablewrap"><table>
-    <thead><tr><th>Weakness</th><th>Severity</th><th>OWASP Top 10</th><th class="num">Alerts</th><th class="num">Confirmed</th><th class="num">Review</th><th class="num">Hidden</th></tr></thead>
+    <thead><tr><th>Weakness</th><th>Severity</th><th>OWASP Top 10</th><th class="num">Alerts</th><th class="num">Likely real bug</th><th class="num">Needs review</th><th class="num">Hidden</th></tr></thead>
     <tbody>{% for cwe, c in by_cwe %}<tr>
       <td><b>{{ cwe }}</b> {{ c.name }}</td><td><span class="sev {{ c.sev }}">{{ c.sev }}</span></td><td>{{ c.owasp or "–" }}</td>
       <td class="num">{{ c.total }}</td><td class="num">{{ c.confirmed }}</td><td class="num">{{ c.uncertain + c.scanner_only }}</td><td class="num">{{ c.suppressed }}</td>

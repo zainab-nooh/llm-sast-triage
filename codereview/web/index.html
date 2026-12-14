@@ -21,8 +21,8 @@
     <div>
       <div class="nav-label">Triage</div>
       <a href="#issues" data-v="issues">Triage inbox<span class="count" id="navCount"></span></a>
-      <a href="#review" data-v="review">Needs your review<span class="count warn" id="navReview"></span></a>
-      <a href="#decisions" data-v="decisions">Your decisions<span class="count ok" id="navMine"></span></a>
+      <a href="#review" data-v="review">Needs review<span class="count warn" id="navReview"></span></a>
+      <a href="#decisions" data-v="decisions">Reviewed by you<span class="count ok" id="navMine"></span></a>
     </div>
     <div>
       <div class="nav-label">Scans</div>
@@ -50,6 +50,7 @@
       <span class="sp"></span>
       <span class="live" id="live"><span class="dot"></span><span id="liveTxt">Live</span></span>
       <input class="gsearch" id="gsearch" type="search" placeholder="Search file, rule or type" aria-label="Search file, rule or type (press Enter)">
+      <button class="tbtn guidebtn" id="tourBtn" type="button" aria-label="Page guide: how to use this page" title="Page guide: how to use this page"><span class="q">?</span><span class="gl">Page guide</span></button>
       <button class="tbtn themesw" id="appTheme" type="button">Dark</button>
       <button class="go newscan" id="newScan" type="button">New scan</button>
       <nav class="tabs-m" id="mnav" aria-label="Pages"></nav>
@@ -59,7 +60,8 @@
   </div>
 </div>
 <div id="layer"></div>
+<div id="tourLayer"></div>
 <div class="tip" id="tip" hidden></div>
-<script src="app.js"></script>
+<script src="app.js" charset="utf-8"></script>
 </body>
 </html>

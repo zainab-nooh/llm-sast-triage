@@ -11,7 +11,7 @@ gives an LLM a small, targeted view of each alert (the code path that matters, p
 type), and hides an alert **only** when the model is confident it is safe **and** its cited evidence checks out.
 Everything else is kept for a person. If anything goes wrong, the alert stays visible (fail-open).
 
-> Graduation project (IT8099 Cooperative Learning Project, Bahrain Polytechnic), by Zainab Nooh.
+> Graduation project (IT8599 Cooperative Learning Project, Bahrain Polytechnic), by Zainab Nooh.
 
 ---
 
@@ -72,14 +72,14 @@ Alerts of other types are kept and shown as "not checked by the AI".
 
 ## Results so far
 
-Measured on the **development half** of the OWASP Benchmark for Python (6 CWEs, 92 scored files). The test half is
-kept untouched for the final run with frozen settings, so these numbers will be replaced by test-half results.
+Final run on the **test half** of the OWASP Benchmark for Python (6 CWEs, 94 scored files), with every setting
+frozen beforehand on the separate development half:
 
-| Setup | False alarms removed | Real bugs lost | Cost |
-|---|---|---|---|
-| Scanners only | 0 of 49 | 0 of 43 | $0 |
-| **SAST Triage, Claude Haiku 5.5** (default) | **41 of 49 (84%)** | **0 of 43** | about $0.06 |
-| SAST Triage, Claude Sonnet 5.5 (optional) | 47 of 49 (96%) | 0 of 43 | $0.97 |
+| Setup | False alarms removed | Real bugs lost | Precision | Cost |
+|---|---|---|---|---|
+| Scanners only | 0 of 49 | 0 of 45 | 0.48 | $0 |
+| **SAST Triage, Claude Haiku 5.5** (default) | **43 of 49 (88%)** | **0 of 45** | **0.88** | about $0.06 |
+| SAST Triage, Claude Sonnet 5.5 (optional) | 46 of 49 (94%) | 0 of 45 | 0.94 | about $0.99 |
 
 Real projects (PyGoat, Redash, pyLoad, Snowflake connector, Pipecat, Quokka, pgAdmin 4): **325 alerts, 59 hidden,
 all 59 confirmed correct by hand**; all **7 of 7** known-CVE lines were kept. A prompt-injection test (code
@@ -118,7 +118,7 @@ source .venv/Scripts/activate   # Windows (Git Bash, MSYS2/UCRT64); on macOS/Lin
 pip install -r requirements.txt
 cp .env.example .env            # never commit .env
 bash scripts/get_data.sh        # pinned Semgrep rules + OWASP Benchmark into data/
-python -m pytest -q             # 33 tests should pass
+python -m pytest -q             # 36 tests should pass
 python -m codereview serve      # opens the web app
 ```
 
@@ -128,8 +128,8 @@ Already set up in this repository: see [In CI](#in-ci-github-actions).
 
 ### Your first scan (free)
 
-In the web app press **New scan**, type `sample_target` (or `/scan` in Docker), choose the **mock** model and press
-*Scan and estimate*. You should see 8 alerts. The mock model is a rule of thumb for demos and tests:
+In the web app press **New scan**, type `sample_target` (or `/scan` in Docker), choose **Demo model (no AI, free)**
+and press *Scan and estimate*. You should see 8 alerts. The demo model is a rule of thumb for demos and tests:
 **never report its results as real**. Switch to Claude Haiku for real judgements.
 
 ## The web app
@@ -210,7 +210,7 @@ Behaviour of `codereview ci`:
 | Spending limit reached (`--max-cost`, default $1) | AI stops, remaining alerts kept as not checked |
 | `--fail-on confirmed` (default) / `review` / `never` | Which alerts make the check fail |
 
-**Other repositories** can use the reusable action once this repository is public:
+**Other repositories** can use the reusable action:
 
 ```yaml
 - uses: actions/checkout@<commit>
@@ -310,10 +310,11 @@ Set a monthly spending limit in the Claude Console before using a real key.
 | `codereview/server.py`, `web/` | The web app (FastAPI + plain HTML, CSS and JavaScript) |
 | `codereview/ci.py` | The `ci` command |
 | `rules/security.yml` | Local Semgrep rules |
-| `tests/` | 33 pytest tests (mock model and saved scanner output; no key needed) |
+| `tests/` | 36 pytest tests (mock model and saved scanner output; no key needed) |
 | `scripts/` | Data download, split, baselines, analysis and security test scripts |
 | `docs/` | Baseline, experiment log, thesis notes, weekly log, dependency audit |
 | `Dockerfile`, `compose.yaml` | Container setup |
+| `Dockerfile.demo`, `demo/` | The public online demo and its sample results |
 | `.github/workflows/`, `action.yml` | CI workflows and the reusable action |
 
 ## Limitations
@@ -334,8 +335,7 @@ Set a monthly spending limit in the Claude Console before using a real key.
   after the usability study (new group names, triage inbox with a full-page review, page guides).
   Judging settings are unchanged since the final test-half run.
 - Supervisor: Talha Khan (Bahrain Polytechnic). Industry mentor: Kawther Altajer.
-- Built with Semgrep, Bandit, the OWASP Benchmark for Python, FastAPI and Claude.
-- AI assistance (Claude) was used for parts of the code and documentation, as declared in the thesis.
+- Built with Semgrep, Bandit, the OWASP Benchmark for Python, FastAPI and the Claude API.
 - No open-source licence has been chosen for this code; all rights reserved. Semgrep community rules are used
   under the Semgrep Rules License v1.0 (see [Public online demo](#public-online-demo)).
 

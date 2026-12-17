@@ -1116,8 +1116,8 @@ function viewConfig(){
 }
 function viewIntegrations(){
   const v=$('#view'); v.replaceChildren();
-  v.append(el('div',{class:'runban'},el('b',{text:'Planned next.'}),' This page shows how the GitHub Action will be set up. Until then, export SARIF from the Scan history page and upload it to GitHub code scanning.'));
-  const yaml=['name: LLM SAST triage','on: [pull_request]','jobs:','  triage:','    runs-on: ubuntu-latest','    permissions:','      security-events: write','    steps:','      - uses: actions/checkout@v4','      - uses: zainab-nooh/llm-sast-triage@v1','        with:','          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}','          changed-files-only: true'];
+  v.append(el('div',{class:'runban'},el('b',{text:'Ready in v1.0.'}),' Add the file below to another repository to check its pull requests. You can also export SARIF from the Scan history page and upload it to GitHub code scanning.'));
+  const yaml=['name: LLM SAST triage','on: [pull_request]','jobs:','  triage:','    runs-on: ubuntu-latest','    permissions:','      security-events: write','    steps:','      - uses: actions/checkout@v4','        with:','          persist-credentials: false','      - uses: zainab-nooh/llm-sast-triage@v1.0','        with:','          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}','          fail-on: confirmed'];
   const code=el('div',{class:'code'},...yaml.map((l,k)=>el('div',{class:'ln'},el('span',{class:'n',text:k+1}),el('span',{class:'m'}),el('span',{text:l}))));
   v.append(el('div',{class:'g g-11'},
     el('div',{class:'panel'},el('div',{class:'ph'},el('h2',{text:'Check every pull request'})),el('div',{class:'pb',style:'display:grid;gap:12px'},
